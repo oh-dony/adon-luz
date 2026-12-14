@@ -1,0 +1,64 @@
+import unittest
+
+from adon_luz.cor import RGB, extrair_cores, mudou_cor, pacote_luz, pode_enviar, rgb_to_hsv
+
+
+def pixels(cor: RGB, n: int) -> list[RGB]:
+    return [cor] * n
+
+
+class Pacote(unittest.TestCase):
+    def test_sala_clara_abajur_escuro(self):
+        pacote = pacote_luz(pixels(RGB(220, 20, 20), 70) + pixels(RGB(20, 40, 220), 30))
+        self.assertIsNotNone(pacote)
+        assert pacote is not None
+        self.assertLess(pacote.sala.h, 15)
+        self.assertGreater(pacote.abajur.h, 220)
+        self.assertLess(pacote.abajur.h, 260)
+        self.assertEqual(pacote.sala.v, 1.0)
+        self.assertEqual(pacote.abajur.v, 1.0)
+
+    def test_cinza_nao_manda(self):
+        self.assertIsNone(pacote_luz(pixels(RGB(140, 140, 140), 40)))
+
+    def test_azul_e_roxo_nao_viram_verde(self):
+        pacote = pacote_luz(pixels(RGB(140, 40, 220), 70) + pixels(RGB(20, 40, 220), 30))
+        self.assertIsNotNone(pacote)
+        assert pacote is not None
+        for tom in (pacote.sala.h, pacote.abajur.h):
+            self.assertGreater(tom, 200)
+            self.assertLess(tom, 330)
+
+    def test_uma_cor_so_nas_duas_lampadas(self):
+        pacote = pacote_luz(pixels(RGB(220, 20, 20), 40))
+        self.assertIsNotNone(pacote)
+        assert pacote is not None
+        self.assertLess(pacote.sala.h, 15)
+        self.assertLess(pacote.abajur.h, 15)
+        self.assertEqual(pacote.sala.v, 1.0)
+        self.assertEqual(pacote.abajur.v, 1.0)
+
+    def test_azul_vivo_ganha_de_area_lavada(self):
+        cores = extrair_cores(pixels(RGB(230, 165, 165), 20) + pixels(RGB(20, 40, 220), 3))
+        self.assertIsNotNone(cores)
+        assert cores is not None
+        self.assertGreater(rgb_to_hsv(cores[0]).h, 220)
+
+    def test_nao_reenvia_tom_igual(self):
+        agora = pacote_luz(pixels(RGB(220, 20, 20), 40))
+        assert agora is not None
+        agora.sala.h = 10
+        agora.abajur.h = 200
+        self.assertTrue(mudou_cor(None, agora))
+        self.assertFalse(mudou_cor((14, 206), agora))
+        agora.sala.h = 80
+        self.assertTrue(mudou_cor((10, 200), agora))
+
+    def test_chamada_presa_nao_trava_para_sempre(self):
+        self.assertFalse(pode_enviar(1.0, 2.0))
+        self.assertTrue(pode_enviar(1.0, 5.0))
+        self.assertFalse(pode_enviar(None, 5.0, 9.0))
+
+
+if __name__ == "__main__":
+    unittest.main()
