@@ -7,6 +7,7 @@ o mesmo problema da TV. A DXGI lê o quadro que a placa manda para o monitor.
 from __future__ import annotations
 
 from adon_luz.cor import RGB
+from adon_luz.quadro import Quadro
 
 LARGURA = 96
 ALTURA = 54
@@ -23,7 +24,7 @@ class Captura:
         if self._camera is None:
             raise RuntimeError("não achei um monitor para capturar")
 
-    def quadro(self) -> list[RGB] | None:
+    def quadro(self) -> Quadro | None:
         frame = self._camera.grab(new_frame_only=False)
         if frame is None:
             return None
@@ -33,7 +34,8 @@ class Captura:
         ys = _indices(altura, ALTURA)
         xs = _indices(largura, LARGURA)
         miolo = frame[ys][:, xs]
-        return [RGB(int(p[0]), int(p[1]), int(p[2])) for linha in miolo for p in linha]
+        pixels = [RGB(int(p[0]), int(p[1]), int(p[2])) for linha in miolo for p in linha]
+        return Quadro(pixels, len(xs), len(ys))
 
     def fechar(self) -> None:
         soltar = getattr(self._camera, "release", None)

@@ -1,4 +1,10 @@
-"""Manda a cor direto para as lâmpadas na rede de casa. A nuvem não entra aqui."""
+"""Manda a cor direto para as lâmpadas na rede de casa. A nuvem não entra aqui.
+
+O brilho é de quem mexe na lâmpada: cada cor vai com o brilho que ela já está.
+
+A cor vai pelo DP 28 (ajuste temporário, o mesmo do modo música): não espera resposta
+e não grava na lâmpada. O DP 24 continua sendo o que o app guardou, com o brilho de lá.
+"""
 
 from __future__ import annotations
 
@@ -12,8 +18,13 @@ from adon_luz.cor import HSV, distancia_matiz
 from adon_luz.tuya import Conta
 
 VERSAO = 3.5
-PASSO = 0.07
-AVANCO = 0.45
+PASSO = 0.05
+# Dentro da mesma cena a cor anda devagar. No corte de cena ela pula direto.
+AVANCO = 0.22
+# Relê o brilho mudado no app ou no controle. Também confere se a conexão segue viva,
+# porque o DP 28 não espera resposta.
+RELER_BRILHO = 2.0
+LEITURAS = 40
 
 
 class LuzLocal:
@@ -36,6 +47,7 @@ class LuzLocal:
         self._dev: dict[str, tinytuya.BulbDevice] = {}
         self._alvo: dict[str, HSV] = {}
         self._atual: dict[str, HSV] = {}
+        self._brilho: dict[str, float] = {}
         self._trava = threading.Lock()
         self._parar = threading.Event()
         self.abrir()
@@ -76,10 +88,7 @@ class LuzLocal:
                 lampada.close()
                 faltou.append(nome)
                 continue
-            try:
-                _exigir(lampada.set_brightness_percentage(100))
-            except Exception:
-                pass
+            self._guardar_brilho(nome, lampada, estado)
             novos[nome] = lampada
             self._ips[nome] = ip
         self._soltar()
@@ -101,29 +110,57 @@ class LuzLocal:
                 time.sleep(0.4)
         return por_id
 
-    def definir(self, sala: HSV, abajur: HSV) -> None:
+    def definir(self, sala: HSV, abajur: HSV, imediato: bool = False) -> None:
         with self._trava:
-            if "sala" in self._dev:
-                self._alvo["sala"] = sala
-            if "abajur" in self._dev:
-                self._alvo["abajur"] = abajur
+            for nome, cor in (("sala", sala), ("abajur", abajur)):
+                if nome in self._dev:
+                    self._alvo[nome] = cor
+                    if imediato:
+                        self._atual.pop(nome, None)
+
+    def _guardar_brilho(self, nome: str, lampada: tinytuya.BulbDevice, estado=None) -> None:
+        if estado is None:
+            estado = _ler_estado(lampada)
+            if estado is None:
+                return
+        if not isinstance(estado, dict) or estado.get("Error"):
+            raise RuntimeError(f"{nome} não respondeu")
+        dps = estado.get("dps") or {}
+        if dps.get("21") not in (None, "colour"):
+            lampada.set_value(21, "colour")
+            self._reenviar(nome)
+        brilho = brilho_do_estado(estado)
+        if brilho is None:
+            return
+        antes = self._brilho.get(nome)
+        self._brilho[nome] = brilho
+        if antes is not None and abs(antes - brilho) > 0.005:
+            # Mexer no brilho pelo app mostra a cor que o app guardou: põe a da tela de volta.
+            self._reenviar(nome)
+
+    def _reenviar(self, nome: str) -> None:
+        with self._trava:
+            self._atual.pop(nome, None)
 
     def _suavizar(self) -> None:
+        lido = time.monotonic()
         while not self._parar.wait(PASSO):
-            with self._trava:
-                alvos = dict(self._alvo)
             envios: list[tuple[str, HSV]] = []
-            for nome, alvo in alvos.items():
-                atual = self._atual.get(nome)
-                if atual is not None and _perto(atual, alvo):
-                    continue
-                prox = alvo if atual is None else _interpolar(atual, alvo, AVANCO)
-                self._atual[nome] = prox
-                envios.append((nome, prox))
-            if not envios:
-                continue
+            with self._trava:
+                for nome, alvo in self._alvo.items():
+                    atual = self._atual.get(nome)
+                    if atual is not None and _perto(atual, alvo):
+                        continue
+                    prox = alvo if atual is None else _interpolar(atual, alvo, AVANCO)
+                    self._atual[nome] = prox
+                    envios.append((nome, HSV(prox.h, prox.s, self._brilho.get(nome, 1.0))))
             try:
-                self._enviar(envios)
+                if time.monotonic() - lido >= RELER_BRILHO:
+                    lido = time.monotonic()
+                    for nome, lampada in list(self._dev.items()):
+                        self._guardar_brilho(nome, lampada)
+                if envios:
+                    self._enviar(envios)
             except Exception as err:
                 print(f"não enviou: {err}")
                 time.sleep(1)
@@ -156,8 +193,38 @@ class LuzLocal:
         self._dev = {}
 
     def _pintar(self, nome: str, cor: HSV) -> None:
-        resposta = self._dev[nome].set_hsv(cor.h / 360.0, min(cor.s, 1.0), min(cor.v, 1.0))
-        _exigir(resposta)
+        self._dev[nome].set_value(28, controle(cor), nowait=True)
+
+
+def _ler_estado(lampada: tinytuya.BulbDevice):
+    # Os envios sem espera deixam respostas na fila: cada leitura tira uma, vazia e rápida.
+    for _ in range(LEITURAS):
+        estado = lampada.status()
+        if isinstance(estado, dict) and (estado.get("Error") or "24" in (estado.get("dps") or {})):
+            return estado
+    return None
+
+
+def controle(cor: HSV) -> str:
+    # DP 28: modo (0 pula, o esmaecimento é nosso) + HHHH SSSS VVVV + brilho e temperatura do branco.
+    h = round(cor.h) % 360
+    s = round(min(max(cor.s, 0.0), 1.0) * 1000)
+    v = round(min(max(cor.v, 0.01), 1.0) * 1000)
+    return f"0{h:04x}{s:04x}{v:04x}00000000"
+
+
+def brilho_do_estado(estado) -> float | None:
+    # A lâmpada guarda a cor no DP 24 como HHHHSSSSVVVV em hexa, cada um de 0 a 1000.
+    if not isinstance(estado, dict):
+        return None
+    cor = (estado.get("dps") or {}).get("24")
+    if not isinstance(cor, str) or len(cor) != 12:
+        return None
+    try:
+        brilho = int(cor[8:12], 16) / 1000
+    except ValueError:
+        return None
+    return brilho if 0.01 < brilho <= 1.0 else None
 
 
 def _interpolar(atual: HSV, alvo: HSV, avanco: float) -> HSV:
@@ -170,13 +237,4 @@ def _interpolar(atual: HSV, alvo: HSV, avanco: float) -> HSV:
 
 
 def _perto(atual: HSV, alvo: HSV) -> bool:
-    return (
-        distancia_matiz(atual.h, alvo.h) < 2
-        and abs(atual.s - alvo.s) < 0.02
-        and abs(atual.v - alvo.v) < 0.02
-    )
-
-
-def _exigir(resposta) -> None:
-    if isinstance(resposta, dict) and (resposta.get("Error") or resposta.get("Err")):
-        raise RuntimeError(str(resposta.get("Error") or resposta.get("Err")))
+    return distancia_matiz(atual.h, alvo.h) < 2 and abs(atual.s - alvo.s) < 0.02

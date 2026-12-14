@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from pathlib import Path
 
+from adon_luz.bandeja import Estado
 from adon_luz.captura import Captura
-from adon_luz.cor import PACOTE_INTERVALO, mudou_cor, pacote_luz, pacote_preto, pode_enviar, quadro_preto
+from adon_luz.cor import PACOTE_INTERVALO, mudou_cor, pacote_preto, quadro_preto
+from adon_luz.janela import ja_aberto, tela_cheia
 from adon_luz.local import LuzLocal
+from adon_luz.oklab import pacote_lados
+from adon_luz.quadro import corte_de_cena, lados
 from adon_luz.tuya import Conta
 
-PAUSA_ERRO = 2.0
+PAUSA_ERRO = 10.0
 
 
 def raiz() -> Path:
@@ -22,67 +27,111 @@ def raiz() -> Path:
 
 
 def main() -> None:
-    try:
-        _rodar()
-    except KeyboardInterrupt:
-        print("\nparei.")
-    except Exception as err:
-        print(f"parou: {err}")
-    if "--teste" not in sys.argv and getattr(sys, "frozen", False):
-        input("Enter para fechar.")
-
-
-def _rodar() -> None:
+    janela_oculta = getattr(sys, "frozen", False) and sys.stdout is None
+    if janela_oculta:
+        # Sem console no .exe: o que seria impresso vai para um arquivo ao lado dele.
+        log = open(raiz() / "adon-luz.log", "w", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = log
     if "--teste" in sys.argv:
         _teste()
+        return
+    if ja_aberto():
+        print("já tem um Adon Luz aberto.")
         return
     conta = ler_conta(raiz() / ".env.local")
     if not (conta.sala and conta.local_sala) and not (conta.abajur and conta.local_abajur):
         print("Falta a chave local no .env.local (TUYA_LOCAL_SALA ou TUYA_LOCAL_ABAJUR).")
         return
 
-    print("Procurando as lâmpadas na rede de casa...")
+    estado = Estado(raiz())
+    try:
+        import pystray  # noqa: F401
+    except ImportError:
+        print("sem ícone perto do relógio (falta o pystray). Ctrl+C para parar.")
+        try:
+            _motor(conta, estado)
+        except KeyboardInterrupt:
+            print("\nparei.")
+        return
+
+    from adon_luz import bandeja
+
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        bandeja.registrar_inicio(raiz())
+    threading.Thread(target=_motor, args=(conta, estado), daemon=True).start()
+    try:
+        bandeja.rodar(estado)
+    finally:
+        estado.parar.set()
+
+
+def _motor(conta: Conta, estado: Estado) -> None:
+    while not estado.parar.is_set():
+        try:
+            _pintar(conta, estado)
+        except Exception as err:
+            estado.avisar(f"parou: {err}"[:60])
+            estado.parar.wait(PAUSA_ERRO)
+
+
+def _pintar(conta: Conta, estado: Estado) -> None:
+    estado.avisar("procurando as lâmpadas")
     luz = LuzLocal(conta)
     captura = Captura()
     ultimo: tuple[float, float] | None = None
-    ocupado_desde: float | None = None
-    bloqueado_ate = 0.0
+    anterior = None
     ultimo_envio = 0.0
     no_preto = False
-    print("Olhando a tela, direto na rede. A nuvem não entra. Ctrl+C para parar.")
-    print("Tela preta vira azul escuro. Jogo em tela cheia exclusiva também sai preto: usa janela sem borda.")
+    ativo_antes: bool | None = None
     try:
-        while True:
-            agora = time.monotonic()
-            if not pode_enviar(ocupado_desde, agora, bloqueado_ate):
-                time.sleep(0.2)
+        while not estado.parar.is_set():
+            ativo = not estado.pausado and (not estado.so_tela_cheia or tela_cheia())
+            if ativo != ativo_antes:
+                ativo_antes = ativo
+                ultimo = None
+                anterior = None
+                no_preto = False
+                if estado.pausado:
+                    estado.avisar("pausado")
+                elif not ativo:
+                    estado.avisar("esperando vídeo ou jogo em tela cheia")
+                else:
+                    estado.avisar("pintando")
+            if not ativo:
+                estado.parar.wait(0.5)
                 continue
-            if agora - ultimo_envio < PACOTE_INTERVALO:
+            if time.monotonic() - ultimo_envio < PACOTE_INTERVALO:
                 time.sleep(0.05)
                 continue
-            pixels = captura.quadro()
-            if not pixels:
+            quadro = captura.quadro()
+            if quadro is None or not quadro.pixels:
                 time.sleep(0.05)
                 continue
-            if quadro_preto(pixels):
+            corte = corte_de_cena(anterior, quadro.pixels)
+            anterior = quadro.pixels
+            if quadro_preto(quadro.pixels):
                 if not no_preto:
                     escuro = pacote_preto()
                     ultimo_envio = time.monotonic()
-                    luz.definir(escuro.sala, escuro.abajur)
+                    luz.definir(escuro.sala, escuro.abajur, imediato=True)
                     no_preto = True
                     ultimo = None
+                    estado.avisar(cores=(escuro.sala, escuro.abajur))
                     print("tela preta, azul escuro")
-                time.sleep(0.5)
+                time.sleep(0.2)
                 continue
             no_preto = False
-            pacote = pacote_luz(pixels)
+            pacote = pacote_lados(*lados(quadro))
             if pacote is None or not mudou_cor(ultimo, pacote):
                 time.sleep(0.2)
                 continue
+            # Voltando da pausa ou de um corte de cena, a cor entra de uma vez.
+            imediato = corte or ultimo is None
             ultimo_envio = time.monotonic()
-            luz.definir(pacote.sala, pacote.abajur)
+            luz.definir(pacote.sala, pacote.abajur, imediato=imediato)
             ultimo = (pacote.sala.h, pacote.abajur.h)
-            print(f"sala {pacote.sala.h:.0f}°  abajur {pacote.abajur.h:.0f}°")
+            estado.avisar(cores=(pacote.sala, pacote.abajur))
+            print(f"sala {pacote.sala.h:.0f}°  abajur {pacote.abajur.h:.0f}°" + ("  corte" if corte else ""))
     finally:
         captura.fechar()
         luz.fechar()
@@ -93,7 +142,8 @@ def _teste() -> None:
     pixels = None
     try:
         for _ in range(30):
-            pixels = captura.quadro()
+            quadro = captura.quadro()
+            pixels = quadro.pixels if quadro else None
             if pixels:
                 break
             time.sleep(0.1)

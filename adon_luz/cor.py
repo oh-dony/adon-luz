@@ -1,7 +1,7 @@
 """Cores da tela para as duas lâmpadas.
 
 As duas cores saem da imagem. Se a tela tem um tom só, as duas lâmpadas ficam nele.
-O brilho das duas vai sempre no máximo. Não inventa a cor oposta.
+Daqui só sai o tom. O brilho fica na mão de quem usa a lâmpada. Não inventa a cor oposta.
 """
 
 from __future__ import annotations
@@ -13,8 +13,6 @@ FAIXAS = 24
 FATIA_MIN_DESTAQUE = 0.03
 SATURACAO_SAIDA = 0.88
 VALOR_SAIDA = 0.95
-BRILHO_SALA = 1.0
-BRILHO_ABAJUR = 1.0
 SATURACAO_MIN = 0.88
 MUDANCA_MIN = 12
 ESPERA_MAX = 4.0
@@ -44,7 +42,7 @@ class PacoteLuz:
 
 
 # Azul escuro, lâmpada acesa. Desligar atrasava a volta da cor.
-AZUL_ESCURO = HSV(230, 1.0, 0.2)
+AZUL_ESCURO = HSV(235, 1.0, 1.0)
 
 
 def rgb_to_hsv(cor: RGB) -> HSV:
@@ -149,9 +147,9 @@ def extrair_cores(pixels: list[RGB]) -> tuple[RGB, RGB] | None:
     return principal, principal
 
 
-def _para_lampada(cor: RGB, brilho: float) -> HSV:
+def _para_lampada(cor: RGB) -> HSV:
     hsv = rgb_to_hsv(cor)
-    return HSV(hsv.h, max(hsv.s, SATURACAO_MIN), brilho)
+    return HSV(hsv.h, max(hsv.s, SATURACAO_MIN), 1.0)
 
 
 def quadro_preto(pixels: list[RGB]) -> bool:
@@ -171,7 +169,7 @@ def pacote_luz(pixels: list[RGB]) -> PacoteLuz | None:
     sala, abajur = cores
     if luminancia(sala) < luminancia(abajur):
         sala, abajur = abajur, sala
-    return PacoteLuz(_para_lampada(sala, BRILHO_SALA), _para_lampada(abajur, BRILHO_ABAJUR))
+    return PacoteLuz(_para_lampada(sala), _para_lampada(abajur))
 
 
 def mudou_cor(antes: tuple[float, float] | None, agora: PacoteLuz) -> bool:

@@ -1,3 +1,5 @@
 dxcam
 numpy
 tinytuya
+pystray
+pillow
