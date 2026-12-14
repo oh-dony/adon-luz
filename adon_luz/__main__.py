@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from adon_luz.captura import Captura
-from adon_luz.cor import PACOTE_INTERVALO, mudou_cor, pacote_luz, pode_enviar, quadro_preto
+from adon_luz.cor import PACOTE_INTERVALO, mudou_cor, pacote_luz, pacote_preto, pode_enviar, quadro_preto
 from adon_luz.local import LuzLocal
 from adon_luz.tuya import Conta
 
@@ -48,9 +48,9 @@ def _rodar() -> None:
     ocupado_desde: float | None = None
     bloqueado_ate = 0.0
     ultimo_envio = 0.0
-    apagadas = False
+    no_preto = False
     print("Olhando a tela, direto na rede. A nuvem não entra. Ctrl+C para parar.")
-    print("Tela preta apaga as lâmpadas. Jogo em tela cheia exclusiva também sai preto: usa janela sem borda.")
+    print("Tela preta vira azul escuro. Jogo em tela cheia exclusiva também sai preto: usa janela sem borda.")
     try:
         while True:
             agora = time.monotonic()
@@ -65,14 +65,16 @@ def _rodar() -> None:
                 time.sleep(0.05)
                 continue
             if quadro_preto(pixels):
-                if not apagadas:
-                    luz.desligar()
-                    apagadas = True
+                if not no_preto:
+                    escuro = pacote_preto()
+                    ultimo_envio = time.monotonic()
+                    luz.definir(escuro.sala, escuro.abajur)
+                    no_preto = True
                     ultimo = None
-                    print("tela preta, lâmpadas apagadas")
+                    print("tela preta, azul escuro")
                 time.sleep(0.5)
                 continue
-            apagadas = False
+            no_preto = False
             pacote = pacote_luz(pixels)
             if pacote is None or not mudou_cor(ultimo, pacote):
                 time.sleep(0.2)

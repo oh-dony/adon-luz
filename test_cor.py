@@ -1,6 +1,6 @@
 import unittest
 
-from adon_luz.cor import RGB, extrair_cores, mudou_cor, pacote_luz, pode_enviar, quadro_preto, rgb_to_hsv
+from adon_luz.cor import RGB, extrair_cores, mudou_cor, pacote_luz, pacote_preto, pode_enviar, quadro_preto, rgb_to_hsv
 
 
 def pixels(cor: RGB, n: int) -> list[RGB]:
@@ -21,11 +21,17 @@ class Pacote(unittest.TestCase):
     def test_cinza_nao_manda(self):
         self.assertIsNone(pacote_luz(pixels(RGB(140, 140, 140), 40)))
 
-    def test_preto_de_video_apaga(self):
+    def test_preto_de_video_vira_azul_escuro(self):
         self.assertTrue(quadro_preto(pixels(RGB(0, 0, 0), 20)))
         self.assertTrue(quadro_preto(pixels(RGB(16, 16, 16), 20)))
         self.assertFalse(quadro_preto(pixels(RGB(40, 40, 40), 20)))
         self.assertFalse(quadro_preto(pixels(RGB(220, 20, 20), 20)))
+        escuro = pacote_preto()
+        self.assertGreater(escuro.sala.h, 210)
+        self.assertLess(escuro.sala.h, 250)
+        self.assertEqual(escuro.sala.h, escuro.abajur.h)
+        self.assertLess(escuro.sala.v, 0.4)
+        self.assertGreater(escuro.sala.s, 0.8)
 
     def test_azul_e_roxo_nao_viram_verde(self):
         pacote = pacote_luz(pixels(RGB(140, 40, 220), 70) + pixels(RGB(20, 40, 220), 30))

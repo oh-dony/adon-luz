@@ -43,6 +43,10 @@ class PacoteLuz:
     abajur: HSV
 
 
+# Azul escuro, lâmpada acesa. Desligar atrasava a volta da cor.
+AZUL_ESCURO = HSV(230, 1.0, 0.2)
+
+
 def rgb_to_hsv(cor: RGB) -> HSV:
     rr, gg, bb = cor.r / 255, cor.g / 255, cor.b / 255
     maior = max(rr, gg, bb)
@@ -154,6 +158,10 @@ def quadro_preto(pixels: list[RGB]) -> bool:
     if not pixels:
         return True
     return sum(p.r + p.g + p.b for p in pixels) / len(pixels) < LIMIAR_PRETO
+
+
+def pacote_preto() -> PacoteLuz:
+    return PacoteLuz(AZUL_ESCURO, AZUL_ESCURO)
 
 
 def pacote_luz(pixels: list[RGB]) -> PacoteLuz | None:
