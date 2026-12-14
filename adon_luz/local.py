@@ -36,6 +36,8 @@ class LuzLocal:
         self._dev: dict[str, tinytuya.BulbDevice] = {}
         self._alvo: dict[str, HSV] = {}
         self._atual: dict[str, HSV] = {}
+        self._apagadas = False
+        self._geracao = 0
         self._trava = threading.Lock()
         self._parar = threading.Event()
         self.abrir()
@@ -103,27 +105,47 @@ class LuzLocal:
 
     def definir(self, sala: HSV, abajur: HSV) -> None:
         with self._trava:
+            voltou = self._apagadas
+            self._apagadas = False
+            self._geracao += 1
             if "sala" in self._dev:
                 self._alvo["sala"] = sala
             if "abajur" in self._dev:
                 self._alvo["abajur"] = abajur
+        if voltou:
+            self._chamar("turn_on")
+
+    def desligar(self) -> None:
+        with self._trava:
+            self._geracao += 1
+            self._apagadas = True
+            self._alvo.clear()
+            self._atual.clear()
+        self._chamar("turn_off")
 
     def _suavizar(self) -> None:
         while not self._parar.wait(PASSO):
             with self._trava:
+                if self._apagadas:
+                    continue
+                geracao = self._geracao
                 alvos = dict(self._alvo)
-            envios: list[tuple[str, HSV]] = []
+            calculados: list[tuple[str, HSV]] = []
             for nome, alvo in alvos.items():
                 atual = self._atual.get(nome)
                 if atual is not None and _perto(atual, alvo):
                     continue
                 prox = alvo if atual is None else _interpolar(atual, alvo, AVANCO)
-                self._atual[nome] = prox
-                envios.append((nome, prox))
-            if not envios:
+                calculados.append((nome, prox))
+            if not calculados:
                 continue
+            with self._trava:
+                if self._apagadas or self._geracao != geracao:
+                    continue
+                for nome, prox in calculados:
+                    self._atual[nome] = prox
             try:
-                self._enviar(envios)
+                self._enviar(calculados)
             except Exception as err:
                 print(f"não enviou: {err}")
                 time.sleep(1)
@@ -131,6 +153,23 @@ class LuzLocal:
                     self.abrir()
                 except Exception as novo:
                     print(f"não enviou: {novo}")
+
+    def _chamar(self, metodo: str) -> None:
+        nomes = list(self._dev)
+        if not nomes:
+            return
+
+        def um(nome: str) -> None:
+            _exigir(getattr(self._dev[nome], metodo)())
+
+        try:
+            if len(nomes) < 2:
+                um(nomes[0])
+                return
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(um, nomes))
+        except Exception as err:
+            print(f"não enviou: {err}")
 
     def _enviar(self, envios: list[tuple[str, HSV]]) -> None:
         if len(envios) < 2:

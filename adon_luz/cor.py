@@ -19,6 +19,8 @@ SATURACAO_MIN = 0.88
 MUDANCA_MIN = 12
 ESPERA_MAX = 4.0
 PACOTE_INTERVALO = 0.2
+# Preto de vídeo fica em torno de 16 por canal, não no zero.
+LIMIAR_PRETO = 54
 
 
 @dataclass
@@ -146,6 +148,12 @@ def extrair_cores(pixels: list[RGB]) -> tuple[RGB, RGB] | None:
 def _para_lampada(cor: RGB, brilho: float) -> HSV:
     hsv = rgb_to_hsv(cor)
     return HSV(hsv.h, max(hsv.s, SATURACAO_MIN), brilho)
+
+
+def quadro_preto(pixels: list[RGB]) -> bool:
+    if not pixels:
+        return True
+    return sum(p.r + p.g + p.b for p in pixels) / len(pixels) < LIMIAR_PRETO
 
 
 def pacote_luz(pixels: list[RGB]) -> PacoteLuz | None:
