@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
+# Antes do numpy: com uma thread por núcleo, o OpenBLAS deixa todas girando entre um
+# quadro e outro e o programa come metade da CPU.
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+
 import sys
 import threading
 import time
