@@ -1,51 +1,15 @@
-"""Ícone perto do relógio: pausar, só com tela cheia, abrir com o Windows, sair."""
+"""Ícone perto do relógio: ritmo, PIN do celular, pausar, só com tela cheia, abrir com o Windows, sair."""
 
 from __future__ import annotations
 
 import sys
-import threading
-from dataclasses import dataclass, field
 from pathlib import Path
 
+from adon_luz.ajustes import Estado
 from adon_luz.cor import HSV, hsv_to_rgb
 
 NOME = "AdonLuz"
 CHAVE_INICIO = r"Software\Microsoft\Windows\CurrentVersion\Run"
-
-
-@dataclass
-class Estado:
-    pasta: Path
-    pausado: bool = False
-    so_tela_cheia: bool = True
-    texto: str = "começando"
-    cores: tuple[HSV, HSV] | None = None
-    parar: threading.Event = field(default_factory=threading.Event)
-    ao_mudar: list = field(default_factory=list)
-
-    def __post_init__(self) -> None:
-        self.so_tela_cheia = not (self.pasta / "sempre-ligado").exists()
-
-    def avisar(self, texto: str | None = None, cores: tuple[HSV, HSV] | None = None) -> None:
-        if texto is not None:
-            if texto == self.texto:
-                texto = None
-            else:
-                self.texto = texto
-                print(texto)
-        if cores is not None:
-            self.cores = cores
-        if texto is not None or cores is not None:
-            for f in self.ao_mudar:
-                f()
-
-    def trocar_tela_cheia(self) -> None:
-        self.so_tela_cheia = not self.so_tela_cheia
-        marca = self.pasta / "sempre-ligado"
-        if self.so_tela_cheia:
-            marca.unlink(missing_ok=True)
-        else:
-            marca.write_text("", encoding="utf-8")
 
 
 def abre_com_windows() -> bool:
@@ -100,9 +64,17 @@ def _desenho(cores: tuple[HSV, HSV] | None):
 def rodar(estado: Estado) -> None:
     import pystray
 
+    from adon_luz.ritmo import PRESETS
+    from adon_luz.servidor import endereco
+
     def pausar(icone, item) -> None:
-        estado.pausado = not estado.pausado
-        estado.avisar("pausado" if estado.pausado else "voltando")
+        estado.pausar(not estado.pausado)
+
+    def preset(nome: str):
+        def escolher(icone, item) -> None:
+            estado.escolher_preset(nome)
+
+        return escolher
 
     def tela_cheia(icone, item) -> None:
         estado.trocar_tela_cheia()
@@ -116,8 +88,19 @@ def rodar(estado: Estado) -> None:
         estado.parar.set()
         icone.stop()
 
+    ritmos = pystray.Menu(
+        *(
+            pystray.MenuItem(r.nome, preset(nome), checked=lambda item, n=nome: estado.preset == n, radio=True)
+            for nome, r in PRESETS.items()
+        )
+    )
     menu = pystray.Menu(
         pystray.MenuItem(lambda item: f"Adon Luz: {estado.texto}", None, enabled=False),
+        pystray.MenuItem(
+            lambda item: f"PIN do celular: {estado.pin}", None, enabled=False, visible=lambda item: bool(estado.pin)
+        ),
+        pystray.MenuItem(lambda item: f"No celular: {endereco()}", None, enabled=False),
+        pystray.MenuItem(lambda item: f"Ritmo: {estado.ritmo.nome}", ritmos),
         pystray.MenuItem("Pausar", pausar, checked=lambda item: estado.pausado),
         pystray.MenuItem(
             "Só com vídeo ou jogo em tela cheia", tela_cheia, checked=lambda item: estado.so_tela_cheia
@@ -132,5 +115,12 @@ def rodar(estado: Estado) -> None:
         icone.icon = _desenho(estado.cores)
         icone.update_menu()
 
+    def mostrar_pin(pin: str) -> None:
+        try:
+            icone.notify(f"Digite no celular: {pin}", "Adon Luz: PIN do celular")
+        except Exception as err:
+            print(f"sem aviso do PIN: {err}")
+
     estado.ao_mudar.append(atualizar)
+    estado.ao_parear.append(mostrar_pin)
     icone.run()

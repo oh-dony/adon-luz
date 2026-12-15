@@ -70,14 +70,17 @@ def oklab_to_rgb(cor: Lab) -> RGB:
 
 
 @dataclass
-class _Faixa:
+class Faixa:
     peso: float = 0
     pixels: int = 0
     a: float = 0
     b: float = 0
 
 
-def _cor_da_faixa(faixa: _Faixa) -> RGB:
+Placar = list[Faixa]
+
+
+def _cor_da_faixa(faixa: Faixa) -> RGB:
     # Média de a/b em Oklab: o tom que sai é o que o olho vê na mistura.
     croma = math.hypot(faixa.a, faixa.b) / faixa.peso
     tom = Lab(0.7, faixa.a / faixa.peso, faixa.b / faixa.peso)
@@ -88,8 +91,9 @@ def _cor_da_faixa(faixa: _Faixa) -> RGB:
     return hsv_to_rgb(HSV(hsv.h, max(hsv.s, SATURACAO_SAIDA), VALOR_SAIDA))
 
 
-def extrair_cores(pixels: list[RGB]) -> tuple[RGB, RGB] | None:
-    faixas = [_Faixa() for _ in range(FAIXAS)]
+def votar(pixels: list[RGB]) -> Placar | None:
+    """Cada pixel colorido vota na faixa do seu tom, com peso croma². Sem cor, None."""
+    faixas = [Faixa() for _ in range(FAIXAS)]
     coloridos = 0
     for rgb in pixels:
         lab = rgb_to_oklab(rgb)
@@ -104,8 +108,33 @@ def extrair_cores(pixels: list[RGB]) -> tuple[RGB, RGB] | None:
         faixa.a += lab.a * w
         faixa.b += lab.b * w
         coloridos += 1
-    if coloridos == 0:
+    return faixas if coloridos else None
+
+
+def somar(placares: list[Placar]) -> Placar:
+    total = [Faixa() for _ in range(FAIXAS)]
+    for placar in placares:
+        for soma, faixa in zip(total, placar):
+            soma.peso += faixa.peso
+            soma.pixels += faixa.pixels
+            soma.a += faixa.a
+            soma.b += faixa.b
+    return total
+
+
+def lider(placar: Placar) -> int:
+    return max(range(FAIXAS), key=lambda i: placar[i].peso)
+
+
+def cor_da_faixa(placar: Placar, indice: int) -> HSV:
+    return _para_lampada(_cor_da_faixa(placar[indice]))
+
+
+def extrair_cores(pixels: list[RGB]) -> tuple[RGB, RGB] | None:
+    faixas = votar(pixels)
+    if faixas is None:
         return None
+    coloridos = sum(f.pixels for f in faixas)
 
     ordenadas = sorted((f for f in faixas if f.pixels), key=lambda f: f.peso, reverse=True)
     principal = _cor_da_faixa(ordenadas[0])

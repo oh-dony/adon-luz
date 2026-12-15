@@ -15,9 +15,6 @@ FAIXA_MIN = 0.97
 RECORTE_MAX = 0.3
 LEGENDA = 0.15
 LADO_ABAJUR = 2 / 3
-# Média da diferença por pixel (r+g+b) entre quadros a 0,2 s. Medido no Big Buck Bunny:
-# corte de verdade passa de 150, movimento rápido chega a uns 145.
-CORTE_MIN = 140
 
 
 @dataclass
@@ -74,12 +71,3 @@ def lados(q: Quadro) -> tuple[list[RGB], list[RGB]]:
     sala = util.recorte(0, meio, 0, util.altura).pixels
     abajur = util.recorte(meio, util.largura, 0, util.altura).pixels
     return sala, abajur
-
-
-def corte_de_cena(antes: list[RGB] | None, agora: list[RGB]) -> bool:
-    if antes is None or len(antes) != len(agora) or not agora:
-        return False
-    soma = 0
-    for a, b in zip(antes, agora):
-        soma += abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b)
-    return soma / len(agora) >= CORTE_MIN

@@ -18,9 +18,10 @@ from adon_luz.cor import HSV, distancia_matiz
 from adon_luz.tuya import Conta
 
 VERSAO = 3.5
-PASSO = 0.05
-# Dentro da mesma cena a cor anda devagar. No corte de cena ela pula direto.
-AVANCO = 0.22
+# O DP 28 só sabe pular ou esmaecer no tempo da lâmpada: a duração do esmaecimento
+# vem daqui, um passo a cada PASSO segundos.
+PASSO = 0.11
+FADE = 2.0
 # Relê o brilho mudado no app ou no controle. Também confere se a conexão segue viva,
 # porque o DP 28 não espera resposta.
 RELER_BRILHO = 2.0
@@ -47,7 +48,10 @@ class LuzLocal:
         self._dev: dict[str, tinytuya.BulbDevice] = {}
         self._alvo: dict[str, HSV] = {}
         self._atual: dict[str, HSV] = {}
+        self._origem: dict[str, HSV] = {}
+        self._inicio: dict[str, float] = {}
         self._brilho: dict[str, float] = {}
+        self.fade = FADE
         self._trava = threading.Lock()
         self._parar = threading.Event()
         self.abrir()
@@ -110,13 +114,20 @@ class LuzLocal:
                 time.sleep(0.4)
         return por_id
 
-    def definir(self, sala: HSV, abajur: HSV, imediato: bool = False) -> None:
+    def definir(self, sala: HSV, abajur: HSV) -> None:
         with self._trava:
+            agora = time.monotonic()
             for nome, cor in (("sala", sala), ("abajur", abajur)):
-                if nome in self._dev:
+                if nome in self._dev and self._alvo.get(nome) != cor:
                     self._alvo[nome] = cor
-                    if imediato:
-                        self._atual.pop(nome, None)
+                    atual = self._atual.get(nome)
+                    if atual is not None:
+                        self._origem[nome] = atual
+                    self._inicio[nome] = agora
+
+    @property
+    def brilhos(self) -> dict[str, float]:
+        return dict(self._brilho)
 
     def _guardar_brilho(self, nome: str, lampada: tinytuya.BulbDevice, estado=None) -> None:
         if estado is None:
@@ -147,11 +158,17 @@ class LuzLocal:
         while not self._parar.wait(PASSO):
             envios: list[tuple[str, HSV]] = []
             with self._trava:
+                agora = time.monotonic()
                 for nome, alvo in self._alvo.items():
                     atual = self._atual.get(nome)
                     if atual is not None and _perto(atual, alvo):
                         continue
-                    prox = alvo if atual is None else _interpolar(atual, alvo, AVANCO)
+                    origem = self._origem.get(nome)
+                    andou = (agora - self._inicio.get(nome, 0.0)) / max(self.fade, PASSO)
+                    if atual is None or origem is None or andou >= 1:
+                        prox = alvo
+                    else:
+                        prox = _interpolar(origem, alvo, _suave(andou))
                     self._atual[nome] = prox
                     envios.append((nome, HSV(prox.h, prox.s, self._brilho.get(nome, 1.0))))
             try:
@@ -234,6 +251,10 @@ def _interpolar(atual: HSV, alvo: HSV, avanco: float) -> HSV:
         atual.s + (alvo.s - atual.s) * avanco,
         atual.v + (alvo.v - atual.v) * avanco,
     )
+
+
+def _suave(x: float) -> float:
+    return x * x * (3 - 2 * x)
 
 
 def _perto(atual: HSV, alvo: HSV) -> bool:

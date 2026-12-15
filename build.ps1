@@ -4,7 +4,7 @@ Set-Location $raiz
 $py = "C:\Users\adona\AppData\Local\Programs\Python\Python314\python.exe"
 & $py -m pip install --disable-pip-version-check -r requirements.txt pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "pip falhou" }
-& $py -m PyInstaller --noconfirm --clean --onefile --noconsole --name AdonLuz --paths $raiz --collect-all comtypes --hidden-import dxcam --hidden-import dxcam.processor._numpy_kernels --hidden-import adon_luz.cor --hidden-import adon_luz.oklab --hidden-import adon_luz.quadro --hidden-import adon_luz.janela --hidden-import adon_luz.bandeja --hidden-import pystray._win32 --hidden-import adon_luz.tuya --hidden-import adon_luz.local --hidden-import adon_luz.captura --collect-all tinytuya --collect-all cryptography "$raiz\adon_luz\__main__.py"
+& $py -m PyInstaller --noconfirm --clean --onefile --noconsole --name AdonLuz --paths $raiz --collect-all comtypes --hidden-import dxcam --hidden-import dxcam.processor._numpy_kernels --hidden-import adon_luz.cor --hidden-import adon_luz.oklab --hidden-import adon_luz.quadro --hidden-import adon_luz.janela --hidden-import adon_luz.bandeja --hidden-import adon_luz.ajustes --hidden-import adon_luz.ritmo --hidden-import adon_luz.servidor --hidden-import pystray._win32 --hidden-import adon_luz.tuya --hidden-import adon_luz.local --hidden-import adon_luz.captura --collect-all tinytuya --collect-all cryptography "$raiz\adon_luz\__main__.py"
 if ($LASTEXITCODE -ne 0) { throw "pyinstaller falhou" }
 $desktop = [Environment]::GetFolderPath("Desktop")
 $pronto = Join-Path $desktop "Adon Luz"

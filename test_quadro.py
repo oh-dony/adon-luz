@@ -2,7 +2,7 @@ import unittest
 
 from adon_luz.cor import RGB
 from adon_luz.oklab import pacote_lados
-from adon_luz.quadro import Quadro, corte_de_cena, lados, sem_faixas
+from adon_luz.quadro import Quadro, lados, sem_faixas
 
 PRETO = RGB(16, 16, 16)
 VERMELHO = RGB(220, 30, 30)
@@ -48,19 +48,6 @@ class Lados(unittest.TestCase):
         pacote = pacote_lados(*lados(q))
         assert pacote is not None
         self.assertAlmostEqual(pacote.sala.h, pacote.abajur.h)
-
-
-class Corte(unittest.TestCase):
-    def test_troca_de_cena_e_corte(self):
-        a = montar(96, 54, lambda x, y: VERMELHO).pixels
-        b = montar(96, 54, lambda x, y: AZUL).pixels
-        self.assertTrue(corte_de_cena(a, b))
-
-    def test_mesma_cena_nao_e_corte(self):
-        a = montar(96, 54, lambda x, y: VERMELHO).pixels
-        b = montar(96, 54, lambda x, y: RGB(210, 40, 35)).pixels
-        self.assertFalse(corte_de_cena(a, b))
-        self.assertFalse(corte_de_cena(None, b))
 
 
 if __name__ == "__main__":

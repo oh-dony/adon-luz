@@ -7,16 +7,20 @@ import threading
 import time
 from pathlib import Path
 
-from adon_luz.bandeja import Estado
+from adon_luz import servidor
+from adon_luz.ajustes import Estado
 from adon_luz.captura import Captura
-from adon_luz.cor import PACOTE_INTERVALO, mudou_cor, pacote_preto, quadro_preto
+from adon_luz.cor import PacoteLuz, quadro_preto
 from adon_luz.janela import ja_aberto, tela_cheia
 from adon_luz.local import LuzLocal
-from adon_luz.oklab import pacote_lados
-from adon_luz.quadro import corte_de_cena, lados
+from adon_luz.oklab import votar
+from adon_luz.quadro import lados
+from adon_luz.ritmo import Ambiente, Ritmo
 from adon_luz.tuya import Conta
 
 PAUSA_ERRO = 10.0
+AMOSTRA = 0.2
+DECIDIR = 0.25
 
 
 def raiz() -> Path:
@@ -27,23 +31,25 @@ def raiz() -> Path:
 
 
 def main() -> None:
-    janela_oculta = getattr(sys, "frozen", False) and sys.stdout is None
-    if janela_oculta:
-        # Sem console no .exe: o que seria impresso vai para um arquivo ao lado dele.
-        log = open(raiz() / "adon-luz.log", "w", encoding="utf-8", buffering=1)
-        sys.stdout = sys.stderr = log
     if "--teste" in sys.argv:
         _teste()
         return
     if ja_aberto():
-        print("já tem um Adon Luz aberto.")
         return
+    if getattr(sys, "frozen", False) and sys.stdout is None:
+        # Sem console no .exe: o que seria impresso vai para um arquivo ao lado dele.
+        log = open(raiz() / "adon-luz.log", "w", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = log
     conta = ler_conta(raiz() / ".env.local")
     if not (conta.sala and conta.local_sala) and not (conta.abajur and conta.local_abajur):
         print("Falta a chave local no .env.local (TUYA_LOCAL_SALA ou TUYA_LOCAL_ABAJUR).")
         return
 
     estado = Estado(raiz())
+    try:
+        servidor.iniciar(estado)
+    except OSError as err:
+        print(f"sem página para o celular: {err}")
     try:
         import pystray  # noqa: F401
     except ImportError:
@@ -78,63 +84,68 @@ def _pintar(conta: Conta, estado: Estado) -> None:
     estado.avisar("procurando as lâmpadas")
     luz = LuzLocal(conta)
     captura = Captura()
-    ultimo: tuple[float, float] | None = None
-    anterior = None
-    ultimo_envio = 0.0
-    no_preto = False
+    ambiente = Ambiente()
+    amostra = decisao = 0.0
     ativo_antes: bool | None = None
     try:
         while not estado.parar.is_set():
             ativo = not estado.pausado and (not estado.so_tela_cheia or tela_cheia())
             if ativo != ativo_antes:
                 ativo_antes = ativo
-                ultimo = None
-                anterior = None
-                no_preto = False
+                ambiente.recomecar()
                 if estado.pausado:
                     estado.avisar("pausado")
                 elif not ativo:
                     estado.avisar("esperando vídeo ou jogo em tela cheia")
                 else:
                     estado.avisar("pintando")
+            estado.brilhos = luz.brilhos
             if not ativo:
                 estado.parar.wait(0.5)
                 continue
-            if time.monotonic() - ultimo_envio < PACOTE_INTERVALO:
-                time.sleep(0.05)
+            agora = time.monotonic()
+            if agora - amostra < AMOSTRA:
+                time.sleep(0.02)
                 continue
             quadro = captura.quadro()
             if quadro is None or not quadro.pixels:
                 time.sleep(0.05)
                 continue
-            corte = corte_de_cena(anterior, quadro.pixels)
-            anterior = quadro.pixels
+            amostra = agora
             if quadro_preto(quadro.pixels):
-                if not no_preto:
-                    escuro = pacote_preto()
-                    ultimo_envio = time.monotonic()
-                    luz.definir(escuro.sala, escuro.abajur, imediato=True)
-                    no_preto = True
-                    ultimo = None
-                    estado.avisar(cores=(escuro.sala, escuro.abajur))
-                    print("tela preta, azul escuro")
-                time.sleep(0.2)
+                ambiente.votar(agora, True, None, None)
+            else:
+                sala, abajur = lados(quadro)
+                ambiente.votar(agora, False, votar(sala), votar(abajur))
+            if agora - decisao < DECIDIR:
                 continue
-            no_preto = False
-            pacote = pacote_lados(*lados(quadro))
-            if pacote is None or not mudou_cor(ultimo, pacote):
-                time.sleep(0.2)
+            decisao = agora
+            ritmo = estado.ritmo
+            luz.fade = ritmo.fade
+            antes = None if ambiente.no_preto else ambiente.ultimo
+            pacote = ambiente.decidir(agora, ritmo)
+            if pacote is None:
                 continue
-            # Voltando da pausa ou de um corte de cena, a cor entra de uma vez.
-            imediato = corte or ultimo is None
-            ultimo_envio = time.monotonic()
-            luz.definir(pacote.sala, pacote.abajur, imediato=imediato)
-            ultimo = (pacote.sala.h, pacote.abajur.h)
+            luz.definir(pacote.sala, pacote.abajur)
             estado.avisar(cores=(pacote.sala, pacote.abajur))
-            print(f"sala {pacote.sala.h:.0f}°  abajur {pacote.abajur.h:.0f}°" + ("  corte" if corte else ""))
+            print(_registro(ritmo, antes, pacote, ambiente.no_preto))
     finally:
         captura.fechar()
         luz.fechar()
+
+
+def _registro(ritmo: Ritmo, antes: PacoteLuz | None, agora: PacoteLuz, preto: bool) -> str:
+    hora = time.strftime("%H:%M:%S")
+    if preto:
+        return f"{hora} {ritmo.nome}: tela preta, azul escuro"
+
+    def giro(a, b) -> str:
+        return f"{b.h:.0f}°" if a is None else f"{a.h:.0f}°→{b.h:.0f}°"
+
+    return (
+        f"{hora} {ritmo.nome}: sala {giro(antes and antes.sala, agora.sala)}"
+        f"  abajur {giro(antes and antes.abajur, agora.abajur)}  fade {ritmo.fade:.1f}s"
+    )
 
 
 def _teste() -> None:

@@ -1,4 +1,8 @@
-"""Diz se a janela da frente ocupa o monitor inteiro: vídeo em tela cheia ou jogo."""
+"""Diz se tem vídeo ou jogo ocupando o monitor inteiro.
+
+Olha a janela com foco e também a que está de fato no meio da tela: jogo às vezes
+continua desenhando por cima mesmo depois que o foco escapa para a área de trabalho.
+"""
 
 from __future__ import annotations
 
@@ -27,6 +31,10 @@ def _user32():
     user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
     user32.MonitorFromWindow.restype = wintypes.HANDLE
     user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MonitorInfo)]
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
     return user32
 
 
@@ -34,7 +42,14 @@ def tela_cheia() -> bool:
     if sys.platform != "win32":
         return True
     user32 = _user32()
-    janela = user32.GetForegroundWindow()
+    if _cobre_o_monitor(user32, user32.GetForegroundWindow()):
+        return True
+    meio = wintypes.POINT(user32.GetSystemMetrics(0) // 2, user32.GetSystemMetrics(1) // 2)
+    no_meio = user32.WindowFromPoint(meio)
+    return bool(no_meio) and _cobre_o_monitor(user32, user32.GetAncestor(no_meio, 2))
+
+
+def _cobre_o_monitor(user32, janela) -> bool:
     if not janela:
         return False
     classe = ctypes.create_unicode_buffer(256)
