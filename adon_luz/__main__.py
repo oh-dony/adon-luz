@@ -17,17 +17,20 @@ from pathlib import Path
 from adon_luz import servidor
 from adon_luz.ajustes import Estado
 from adon_luz.captura import Captura
+from adon_luz.chaves import Renovador
 from adon_luz.cor import PacoteLuz, quadro_preto
 from adon_luz.janela import ja_aberto, tela_cheia
 from adon_luz.local import LuzLocal
 from adon_luz.oklab import votar
-from adon_luz.quadro import lados
+from adon_luz.quadro import area
 from adon_luz.ritmo import Ambiente, Ritmo
 from adon_luz.tuya import Conta
 
 PAUSA_ERRO = 10.0
 AMOSTRA = 0.2
 DECIDIR = 0.25
+# Preto mais curto que isso é corte de cena: a luz não pisca.
+PRETO_ESCURECE = 1.5
 
 
 def raiz() -> Path:
@@ -79,20 +82,22 @@ def main() -> None:
 
 
 def _motor(conta: Conta, estado: Estado) -> None:
+    renovador = Renovador(conta, raiz() / ".env.local")
     while not estado.parar.is_set():
         try:
-            _pintar(conta, estado)
+            _pintar(conta, estado, renovador)
         except Exception as err:
             estado.avisar(f"parou: {err}"[:60])
             estado.parar.wait(PAUSA_ERRO)
 
 
-def _pintar(conta: Conta, estado: Estado) -> None:
+def _pintar(conta: Conta, estado: Estado, renovador: Renovador) -> None:
     estado.avisar("procurando as lâmpadas")
-    luz = LuzLocal(conta)
+    luz = LuzLocal(conta, raiz() / "lampadas.json", renovador)
     captura = Captura()
     ambiente = Ambiente()
     amostra = decisao = 0.0
+    preto_desde: float | None = None
     ativo_antes: bool | None = None
     try:
         while not estado.parar.is_set():
@@ -104,10 +109,12 @@ def _pintar(conta: Conta, estado: Estado) -> None:
                     estado.avisar("pausado")
                 elif not ativo:
                     estado.avisar("esperando vídeo ou jogo em tela cheia")
-                else:
-                    estado.avisar("pintando")
+            if ativo:
+                estado.avisar(luz.problema or "pintando")
             estado.brilhos = luz.brilhos
             if not ativo:
+                preto_desde = None
+                luz.escuro = False
                 estado.parar.wait(0.5)
                 continue
             agora = time.monotonic()
@@ -121,34 +128,47 @@ def _pintar(conta: Conta, estado: Estado) -> None:
             amostra = agora
             if quadro_preto(quadro.pixels):
                 ambiente.votar(agora, True, None, None)
+                if preto_desde is None:
+                    preto_desde = agora
+                elif agora - preto_desde >= PRETO_ESCURECE and not luz.escuro:
+                    luz.escuro = True
+                    print(f"{time.strftime('%H:%M:%S')} tela preta: luz baixa")
             else:
-                sala, abajur = lados(quadro)
-                ambiente.votar(agora, False, votar(sala), votar(abajur))
+                if luz.escuro:
+                    print(f"{time.strftime('%H:%M:%S')} imagem voltou: luz de volta")
+                preto_desde = None
+                luz.escuro = False
+                # Luz de ambiente, não Ambilight: as duas lâmpadas com a tela inteira.
+                placar = votar(area(quadro))
+                ambiente.votar(agora, False, placar, placar)
             if agora - decisao < DECIDIR:
                 continue
             decisao = agora
             ritmo = estado.ritmo
             luz.fade = ritmo.fade
-            antes = None if ambiente.no_preto else ambiente.ultimo
+            antes = ambiente.ultimo
             pacote = ambiente.decidir(agora, ritmo)
             if pacote is None:
                 continue
             luz.definir(pacote.sala, pacote.abajur)
             estado.avisar(cores=(pacote.sala, pacote.abajur))
-            print(_registro(ritmo, antes, pacote, ambiente.no_preto))
+            print(_registro(ritmo, antes, pacote))
     finally:
         captura.fechar()
         luz.fechar()
 
 
-def _registro(ritmo: Ritmo, antes: PacoteLuz | None, agora: PacoteLuz, preto: bool) -> str:
+def _registro(ritmo: Ritmo, antes: PacoteLuz | None, agora: PacoteLuz) -> str:
     hora = time.strftime("%H:%M:%S")
-    if preto:
-        return f"{hora} {ritmo.nome}: tela preta, azul escuro"
+
+    def cor(c) -> str:
+        return f"{c.h:.0f}° {c.s * 100:.0f}%"
 
     def giro(a, b) -> str:
-        return f"{b.h:.0f}°" if a is None else f"{a.h:.0f}°→{b.h:.0f}°"
+        return cor(b) if a is None else f"{cor(a)} → {cor(b)}"
 
+    if agora.sala == agora.abajur and (antes is None or antes.sala == antes.abajur):
+        return f"{hora} {ritmo.nome}: luz {giro(antes and antes.sala, agora.sala)}  fade {ritmo.fade:.1f}s"
     return (
         f"{hora} {ritmo.nome}: sala {giro(antes and antes.sala, agora.sala)}"
         f"  abajur {giro(antes and antes.abajur, agora.abajur)}  fade {ritmo.fade:.1f}s"

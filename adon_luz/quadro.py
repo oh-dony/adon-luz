@@ -64,6 +64,11 @@ def sem_legenda(q: Quadro) -> Quadro:
     return q.recorte(0, q.largura, 0, q.altura - corte)
 
 
+def area(q: Quadro) -> list[RGB]:
+    """A imagem do filme, sem faixas pretas e sem a legenda."""
+    return sem_legenda(sem_faixas(q)).pixels
+
+
 def lados(q: Quadro) -> tuple[list[RGB], list[RGB]]:
     """Sala com a parte esquerda e de cima, abajur com o terço direito."""
     util = sem_legenda(sem_faixas(q))

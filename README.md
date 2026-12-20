@@ -2,7 +2,8 @@
 
 Olha a tela do Windows e manda a cor do filme ou do jogo para as lâmpadas, direto na rede de casa.
 
-- A sala (lâmpada do teto, em cima e à esquerda da TV) pega a cor da parte esquerda da tela. O abajur, à direita, pega o terço direito.
+- As duas lâmpadas (teto e abajur) ficam na mesma cor, tirada da tela inteira: são luz de ambiente, não Ambilight.
+- A saturação segue a cena: tela colorida dá cor cheia, filme lavado dá tom suave, e céu branco ou cena cinza dá branco morno.
 - A cor sai em Oklab, que separa os tons do jeito que o olho vê.
 - Faixas pretas de filme e a faixa da legenda ficam de fora.
 - Luz de ambiente, não Ambilight: os votos de cor se acumulam numa janela de alguns segundos, e a cor só troca se a nova liderou 60% dela, se passou o intervalo mínimo e se o tom andou mais que a histerese. Corte rápido de câmera não troca a luz.
@@ -14,9 +15,11 @@ Olha a tela do Windows e manda a cor do filme ou do jogo para as lâmpadas, dire
   | Série | 4 s | 5 s | 20° | 2 s | × 0,85 |
   | Show/Vídeo | 1 s | 1,5 s | 12° | 0,6 s | × 1,0 |
 
-- Tela preta que dura deixa as duas em azul.
+- Tela preta não muda nada: a luz fica na cor que estava.
 - O brilho não muda: cada lâmpada fica no brilho que tu deixou no app ou no controle. Desligada no app, fica desligada.
 - Só age com vídeo ou jogo em tela cheia. Fora disso deixa as lâmpadas em paz.
+
+Se a lâmpada recusar a chave local (ela muda quando a lâmpada é pareada de novo no app), o programa busca a nova na conta Tuya e salva no `.env.local` ao lado do `.exe`.
 
 A cor vai pelo canal de ajuste rápido da lâmpada (o mesmo do modo música), que não espera resposta. Esse canal não escolhe a duração do esmaecimento, então ele é feito aqui, em passos pequenos.
 

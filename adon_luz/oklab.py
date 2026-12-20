@@ -27,6 +27,23 @@ from adon_luz.cor import (
 # escuro de filme vira cinza e um punhado de pixels decide a cor.
 CROMA_MIN = 0.03
 CLARO_MIN = 0.2
+# Faixa a mais para os pixels claros sem cor (branco, cinza, céu nublado). Eles também
+# votam: céu branco com um fio de verde tem que dar luz branca, não verde.
+NEUTRO = FAIXAS
+# Croma médio da parte clara da tela, dividido pelo claro de cada pixel: cena de noite tem
+# croma baixo mesmo quando é toda roxa. Abaixo de CENA_CINZA a luz fica branca, acima de
+# CENA_VIVA a cor sai cheia, e no meio vai clareando.
+CENA_CINZA = 0.045
+CENA_VIVA = 0.11
+SATURACAO_BRANCA = 0.2
+# Branco morno, no laranja dessas lâmpadas: com menos saturação elas ficam azuladas.
+BRANCO = HSV(18, 0.35, 1.0)
+# Tom da tela → tom que estas lâmpadas mostram igual, medido olhando para elas: o verde
+# delas é forte, 25° já sai amarelo e 40° verde claro. Do ciano em diante bate com a tela.
+_TONS_LAMPADA = [
+    (0, 0), (20, 10), (30, 17), (45, 22), (60, 27), (90, 40),
+    (120, 95), (150, 145), (180, 180), (360, 360),
+]
 
 
 @dataclass
@@ -75,6 +92,7 @@ class Faixa:
     pixels: int = 0
     a: float = 0
     b: float = 0
+    croma: float = 0
 
 
 Placar = list[Faixa]
@@ -92,13 +110,18 @@ def _cor_da_faixa(faixa: Faixa) -> RGB:
 
 
 def votar(pixels: list[RGB]) -> Placar | None:
-    """Cada pixel colorido vota na faixa do seu tom, com peso croma². Sem cor, None."""
-    faixas = [Faixa() for _ in range(FAIXAS)]
-    coloridos = 0
+    """Pixel colorido vota na faixa do seu tom, com peso croma². Pixel claro sem cor vota
+    no NEUTRO. Tela só escura dá None."""
+    faixas = [Faixa() for _ in range(FAIXAS + 1)]
+    claros = 0
     for rgb in pixels:
         lab = rgb_to_oklab(rgb)
+        if lab.L < CLARO_MIN:
+            continue
+        claros += 1
         croma = math.hypot(lab.a, lab.b)
-        if croma < CROMA_MIN or lab.L < CLARO_MIN:
+        if croma < CROMA_MIN:
+            faixas[NEUTRO].pixels += 1
             continue
         angulo = math.degrees(math.atan2(lab.b, lab.a)) % 360
         faixa = faixas[int(angulo / (360 / FAIXAS)) % FAIXAS]
@@ -107,34 +130,61 @@ def votar(pixels: list[RGB]) -> Placar | None:
         faixa.pixels += 1
         faixa.a += lab.a * w
         faixa.b += lab.b * w
-        coloridos += 1
-    return faixas if coloridos else None
+        faixa.croma += croma / lab.L
+    return faixas if claros else None
 
 
 def somar(placares: list[Placar]) -> Placar:
-    total = [Faixa() for _ in range(FAIXAS)]
+    total = [Faixa() for _ in range(FAIXAS + 1)]
     for placar in placares:
         for soma, faixa in zip(total, placar):
             soma.peso += faixa.peso
             soma.pixels += faixa.pixels
             soma.a += faixa.a
             soma.b += faixa.b
+            soma.croma += faixa.croma
     return total
 
 
+def saturacao_da_cena(placar: Placar) -> float:
+    """0 para tela branca ou cinza, 1 para tela bem colorida."""
+    claros = sum(f.pixels for f in placar)
+    if not claros:
+        return 0.0
+    media = sum(f.croma for f in placar[:FAIXAS]) / claros
+    return min(max((media - CENA_CINZA) / (CENA_VIVA - CENA_CINZA), 0.0), 1.0)
+
+
 def lider(placar: Placar) -> int:
+    if saturacao_da_cena(placar) * SATURACAO_SAIDA < SATURACAO_BRANCA:
+        return NEUTRO
     return max(range(FAIXAS), key=lambda i: placar[i].peso)
 
 
+def tom_da_lampada(h: float) -> float:
+    h %= 360
+    for (x0, y0), (x1, y1) in zip(_TONS_LAMPADA, _TONS_LAMPADA[1:]):
+        if h <= x1:
+            return y0 + (y1 - y0) * (h - x0) / (x1 - x0)
+    return h
+
+
 def cor_da_faixa(placar: Placar, indice: int) -> HSV:
-    return _para_lampada(_cor_da_faixa(placar[indice]))
+    if indice == NEUTRO or not placar[indice].peso:
+        return BRANCO
+    tom = rgb_to_hsv(_cor_da_faixa(placar[indice]))
+    s = max(saturacao_da_cena(placar) * SATURACAO_SAIDA, SATURACAO_BRANCA)
+    return HSV(tom_da_lampada(tom.h), s, 1.0)
 
 
 def extrair_cores(pixels: list[RGB]) -> tuple[RGB, RGB] | None:
     faixas = votar(pixels)
     if faixas is None:
         return None
+    faixas = faixas[:FAIXAS]
     coloridos = sum(f.pixels for f in faixas)
+    if not coloridos:
+        return None
 
     ordenadas = sorted((f for f in faixas if f.pixels), key=lambda f: f.peso, reverse=True)
     principal = _cor_da_faixa(ordenadas[0])

@@ -59,6 +59,10 @@ class Tuya:
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(lambda alvo: self._enviar(alvo[0], alvo[1], access), alvos))
 
+    def chave_local(self, device_id: str) -> str:
+        r = self._chamar("GET", f"/v1.0/devices/{device_id}", None, self._token_valido())
+        return (r or {}).get("local_key") or ""
+
     def _enviar(self, device_id: str, cor: HSV, access: str) -> None:
         commands = montar_comandos(self._codigos(device_id, access), cor)
         if not commands:

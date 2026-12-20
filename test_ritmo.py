@@ -1,8 +1,8 @@
 import math
 import unittest
 
-from adon_luz.cor import AZUL_ESCURO, RGB, distancia_matiz
-from adon_luz.oklab import votar
+from adon_luz.cor import RGB, distancia_matiz
+from adon_luz.oklab import BRANCO, tom_da_lampada, votar
 from adon_luz.ritmo import CINEMA, SERIE, SHOW, Ambiente, misturar, posicao_de
 
 VERMELHO = votar([RGB(220, 30, 30)] * 50)
@@ -57,6 +57,14 @@ class Presets(unittest.TestCase):
         self.assertTrue(0.3 < posicao_de(SERIE) < 0.45)
 
 
+class Lampada(unittest.TestCase):
+    def test_laranja_e_amarelo_da_tela_viram_os_da_lampada(self):
+        self.assertAlmostEqual(tom_da_lampada(30), 17)
+        self.assertAlmostEqual(tom_da_lampada(60), 27)
+        self.assertAlmostEqual(tom_da_lampada(200), 200)
+        self.assertAlmostEqual(tom_da_lampada(270), 270)
+
+
 class Ambiente_(unittest.TestCase):
     def test_cinema_nao_pisca_com_cortes_rapidos(self):
         cortes = [(1.6, VERMELHO if i % 2 == 0 else AZUL) for i in range(25)]
@@ -91,9 +99,27 @@ class Ambiente_(unittest.TestCase):
         envios = simular(CINEMA, [(12, VERMELHO), (1, PRETO), (12, VERMELHO)])
         self.assertEqual(len(envios), 1)
 
-    def test_preto_longo_vira_azul_escuro(self):
-        envios = simular(CINEMA, [(12, VERMELHO), (12, PRETO)])
-        self.assertEqual(envios[-1][1].sala, AZUL_ESCURO)
+    def test_tela_preta_deixa_a_luz_onde_estava(self):
+        envios = simular(SHOW, [(5, VERMELHO), (20, PRETO)])
+        self.assertEqual(len(envios), 1)
+
+    def test_depois_do_preto_segue_a_cena_nova(self):
+        envios = simular(SHOW, [(5, VERMELHO), (5, PRETO), (5, AZUL)])
+        self.assertEqual(len(envios), 2)
+        self.assertLess(distancia_matiz(envios[1][1].sala.h, tom(AZUL)), 5)
+
+    def test_ceu_branco_da_luz_branca_nao_verde(self):
+        ceu = votar([RGB(232, 236, 226)] * 80 + [RGB(70, 120, 60)] * 3)
+        pacote = simular(SHOW, [(2, ceu)])[0][1]
+        self.assertEqual(pacote.sala, BRANCO)
+        self.assertLess(distancia_matiz(pacote.sala.h, BRANCO.h), 1)
+
+    def test_cena_de_noite_roxa_nao_vira_branca(self):
+        # Tons de um jogo de noite: metade roxo escuro, metade cinza.
+        noite = votar([RGB(52, 44, 74)] * 50 + [RGB(45, 45, 47)] * 50)
+        sala = simular(SHOW, [(2, noite)])[0][1].sala
+        self.assertLess(distancia_matiz(sala.h, 256), 20)
+        self.assertGreater(sala.s, BRANCO.s)
 
     def test_saturacao_do_preset(self):
         cinema = simular(CINEMA, [(1, VERMELHO)])[0][1].sala

@@ -2,7 +2,7 @@
 
 A cor não sai do quadro atual. Os votos das 24 faixas se acumulam numa janela, e a
 cor só troca se a nova liderou a maior parte dela, se já passou o intervalo mínimo
-e se o tom andou mais que a histerese. Corte de câmera rápido não vence a janela.
+e se o tom andou mais que a histerese. Corte de câmera rápido não vence a janela. Tela preta não vota: a luz fica onde estava.
 """
 
 from __future__ import annotations
@@ -11,11 +11,13 @@ import math
 from collections import deque
 from dataclasses import dataclass
 
-from adon_luz.cor import FAIXAS, HSV, PacoteLuz, distancia_matiz, pacote_preto
-from adon_luz.oklab import Placar, cor_da_faixa, lider, somar
+from adon_luz.cor import FAIXAS, HSV, PacoteLuz, distancia_matiz
+from adon_luz.oklab import BRANCO, NEUTRO, Placar, cor_da_faixa, lider, somar
 
 # A cor nova precisa ter liderado essa fração das amostras da janela.
 CONSISTENCIA = 0.6
+# Tela preta não vota: a luz fica na cor que estava. Janela quase toda preta não troca.
+COM_IMAGEM_MIN = 0.4
 
 
 @dataclass(frozen=True)
@@ -67,7 +69,21 @@ class _Amostra:
     lider_abajur: int | None
 
 
+# Abaixo disso a luz é quase branca e o tom quase não aparece.
+QUASE_BRANCA = 0.3
+
+
+def diferenca(a: HSV, b: HSV) -> float:
+    """Em graus de tom. Na luz quase branca o que se vê mudar é a saturação."""
+    saturacao = abs(a.s - b.s) * 100
+    if min(a.s, b.s) < QUASE_BRANCA:
+        return saturacao
+    return max(distancia_matiz(a.h, b.h), saturacao)
+
+
 def _vizinhas(a: int, b: int) -> bool:
+    if NEUTRO in (a, b):
+        return a == b
     # Tom na divisa de duas faixas pula entre elas de um quadro para outro.
     d = abs(a - b) % FAIXAS
     return min(d, FAIXAS - d) <= 1
@@ -81,7 +97,6 @@ class Ambiente:
     def recomecar(self) -> None:
         self._amostras.clear()
         self.ultimo: PacoteLuz | None = None
-        self.no_preto = False
         self._envio = -math.inf
         self._ritmo: Ritmo | None = None
         self._forcar = False
@@ -114,10 +129,9 @@ class Ambiente:
         if self.ultimo is not None and not self._forcar and t - self._envio < ritmo.intervalo:
             return None
 
-        if sum(a.preto for a in janela) >= CONSISTENCIA * len(janela):
-            if self.no_preto:
-                return None
-            return self._enviar(t, pacote_preto(), preto=True)
+        com_imagem = sum(1 for a in janela if a.sala or a.abajur)
+        if self.ultimo is not None and com_imagem < COM_IMAGEM_MIN * len(janela):
+            return None
 
         sala, sala_ok = _lado([(a.sala, a.lider_sala) for a in janela if a.sala], ritmo)
         abajur, abajur_ok = _lado([(a.abajur, a.lider_abajur) for a in janela if a.abajur], ritmo)
@@ -131,22 +145,17 @@ class Ambiente:
         antes = self.ultimo
         if antes is None or self._forcar:
             return self._enviar(t, PacoteLuz(sala, abajur))
-        if self.no_preto:
-            if not (sala_ok or abajur_ok):
-                return None
-            return self._enviar(t, PacoteLuz(sala, abajur))
         if not sala_ok:
             sala = antes.sala
         if not abajur_ok:
             abajur = antes.abajur
-        giro = max(distancia_matiz(sala.h, antes.sala.h), distancia_matiz(abajur.h, antes.abajur.h))
+        giro = max(diferenca(sala, antes.sala), diferenca(abajur, antes.abajur))
         if giro < ritmo.histerese:
             return None
         return self._enviar(t, PacoteLuz(sala, abajur))
 
-    def _enviar(self, t: float, pacote: PacoteLuz, preto: bool = False) -> PacoteLuz:
+    def _enviar(self, t: float, pacote: PacoteLuz) -> PacoteLuz:
         self.ultimo = pacote
-        self.no_preto = preto
         self._envio = t
         self._forcar = False
         return pacote
@@ -159,4 +168,9 @@ def _lado(votos: list[tuple[Placar, int]], ritmo: Ritmo) -> tuple[HSV | None, bo
     vence = lider(soma)
     seguidos = sum(1 for _, i in votos if _vizinhas(i, vence))
     cor = cor_da_faixa(soma, vence)
-    return HSV(cor.h, cor.s * ritmo.saturacao, cor.v), seguidos >= CONSISTENCIA * len(votos)
+    ok = seguidos >= CONSISTENCIA * len(votos)
+    if cor == BRANCO:
+        # O branco já está no mínimo que ainda parece morno nessas lâmpadas.
+        return cor, ok
+    # Abaixo da saturação do branco morno, a lâmpada já mostra a cor fria e lavada.
+    return HSV(cor.h, max(cor.s * ritmo.saturacao, BRANCO.s), cor.v), ok
